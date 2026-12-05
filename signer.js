@@ -9,17 +9,62 @@ const { URL } = require("url");
 const gost89 = require("gost89");
 const jk = require("jkurwa");
 
+const dstu7564 = require("dstu7564");
+const dstu7624 = require("dstu7624");
+
 const algos = gost89.compat.algos;
 
+const KUPYNA_SIGNATURE = "Dstu4145leWithDstu7564";
+const kupyna256 = (data) => dstu7564.computeHash(32, data);
+
 /**
- * Набір алгоритмів для jk.Box. З jkurwa 1.23 хеші передаються мапою за назвою
- * алгоритму; одиночний algo.hash застарів. Купина (Dstu7564-*) не підключена:
- * підпис і перевірка ключами ДСТУ 7564 потребують окремої реалізації хешу.
+ * KDF контейнерів нового формату (PBES2: Dstu7564mac-256 + Dstu7624cbc-256):
+ * PBKDF2, де PRF — KMAC Купини, а пароль доповнений нулями до 32 байт
+ * (довший пароль обрізається до 32 байт).
+ */
+function kupynaKdf(password, salt, iters) {
+	const key = Buffer.alloc(32);
+	Buffer.from(password || "", "utf8").copy(key);
+	const kmac = dstu7564.dstu7564_kmac(key, 32);
+	let u = kmac.compute(Buffer.concat([salt, Buffer.from([0, 0, 0, 1])]));
+	const out = Buffer.from(u);
+	for (let j = 1; j < iters; j++) {
+		u = kmac.compute(u);
+		for (let i = 0; i < 32; i++) out[i] ^= u[i];
+	}
+	return out;
+}
+
+/**
+ * Набір алгоритмів для jk.Box: хеші ГОСТ 34.311 і Купина (ДСТУ 7564), а також
+ * розшифрування контейнерів ключів старого (ГОСТ 28147) і нового (Калина) формату.
+ * jkurwa розбирає PBES2, а розшифрування лишає на algo.storeload.
  */
 function boxAlgo() {
 	const algo = algos();
-	algo.hashes = { Gost34311: algo.hash, Dstu4145le: algo.hash };
+	const gostStoreload = algo.storeload;
+	algo.hashes = {
+		Gost34311: algo.hash,
+		Dstu4145le: algo.hash,
+		Dstu7564: kupyna256,
+		"Dstu7564-256": kupyna256,
+		[KUPYNA_SIGNATURE]: kupyna256,
+	};
+	algo.storeload = (store, password) => {
+		if (store.kdf !== "Dstu7564mac-256") return gostStoreload(store, password);
+		if (store.enc !== "Dstu7624cbc-256") throw new Error("Непідтримуваний шифр контейнера: " + store.enc);
+		return dstu7624.cbcDecrypt(kupynaKdf(password, store.salt, store.iters), store.iv, store.body);
+	};
 	return algo;
+}
+
+/**
+ * Хеш для підпису. Ключі, видані в екосистемі ДСТУ 7564, ЦСК підписує алгоритмом
+ * Dstu4145leWithDstu7564; для них підписуємо Купиною, для решти — ГОСТ 34.311.
+ * Сам відкритий ключ у сертифікаті цього не показує (той самий Dstu4145le).
+ */
+function hashFor(cert) {
+	return cert && cert.signatureAlgorithm === KUPYNA_SIGNATURE ? "Dstu7564-256" : "Gost34311";
 }
 
 const TSP_TIMEOUT_MS = Number(process.env.TSP_TIMEOUT_MS || 15000);
@@ -178,19 +223,23 @@ function signerInfo(box) {
  * @param {string|false} [opts.tsp]   мітка часу: "signature" (CAdES-E-T, за замовч.,
  *   для онлайн-документів ДПС), "content", "all" або false (CAdES-BES, офлайн).
  *   Адреса TSP-сервера береться з сертифіката (subjectInfoAccess).
+ * @param {string} [opts.hash]     "Gost34311" або "Dstu7564-256"; за замовч. — за сертифікатом (hashFor)
  * @returns {Promise<{signature: Buffer, signer: object}>}
  */
 async function sign(
 	keyBuffer,
 	password,
 	data,
-	{ detached = true, certBuffer = null, time = null, tsp = "signature" } = {}
+	{ detached = true, certBuffer = null, time = null, tsp = "signature", hash = null } = {}
 ) {
 	if (!Buffer.isBuffer(data) || !data.length) throw new SignerError("Дані для підпису порожні");
 	if (![false, "signature"].includes(tsp)) {
 		throw new SignerError(
 			'Підтримується лише signature-time-stamp (tsp:"signature") або підпис без TSP (tsp:false)'
 		);
+	}
+	if (hash && !["Gost34311", "Dstu7564-256"].includes(hash)) {
+		throw new SignerError('Підтримується лише hash "Gost34311" або "Dstu7564-256"');
 	}
 	const box = createBox(keyBuffer, password, certBuffer);
 	try {
@@ -214,7 +263,7 @@ async function sign(
 				);
 			}
 		}
-		const op = { op: "sign", detached: Boolean(detached), tax: false };
+		const op = { op: "sign", detached: Boolean(detached), tax: false, hash: hash || hashFor(key.cert) };
 		if (time) op.time = time; // unix seconds; для тестів з простроченими сертифікатами
 		if (tsp) op.tsp = tsp; // "signature" → signature-time-stamp (CAdES-E-T)
 		let result;
@@ -254,4 +303,4 @@ async function unwrap(signedData) {
 	return info;
 }
 
-module.exports = { sign, unwrap, SignerError, isPrivateAddress, safeLookup };
+module.exports = { sign, unwrap, SignerError, isPrivateAddress, safeLookup, boxAlgo, hashFor, kupynaKdf };

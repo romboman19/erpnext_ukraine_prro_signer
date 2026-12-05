@@ -1,6 +1,6 @@
 {
   "name": "erpnext-ukraine-prro-signer",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Headless DSTU-4145/CAdES-E-T signing service for ERPNext Ukraine PRRO fiscalization (no IIT license required)",
   "main": "server.js",
   "scripts": {
@@ -9,6 +9,8 @@
   },
   "license": "MIT",
   "dependencies": {
+    "dstu7564": "^1.1.1",
+    "dstu7624": "^1.0.0",
     "express": "^4.21.2",
     "gost89": "^0.1.12",
     "jksreader": "^1.0.0",
