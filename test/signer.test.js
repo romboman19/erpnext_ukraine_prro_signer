@@ -81,3 +81,13 @@ test("TSP SSRF guard blocks private and metadata addresses", () => {
 	assert.equal(isPrivateAddress("192.168.1.1"), true);
 	assert.equal(isPrivateAddress("8.8.8.8"), false);
 });
+
+test("signerInfo takes РНОКПП from subject.serialNumber, not truncated DRFO", () => {
+	const { signerInfo } = require("../signer");
+	const box = (subject, ipn) => ({ keys: [{ cert: { subject, extension: { ipn }, valid: {} } }] });
+	// фіктивні номери; DRFO "1" — як обрізане значення з реальних КЕП
+	assert.equal(signerInfo(box({ serialNumber: "TINUA-1234567890" }, { DRFO: "1" })).ipn, "1234567890");
+	assert.equal(signerInfo(box({}, { DRFO: "1234567890" })).ipn, "1234567890");
+	assert.equal(signerInfo(box({ serialNumber: "UA-12345678" }, { DRFO: "1" })).ipn, null);
+	assert.equal(signerInfo(box({}, null)).ipn, null);
+});
