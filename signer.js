@@ -197,6 +197,15 @@ function createBox(keyBuffer, password, certBuffer) {
 
 class SignerError extends Error {}
 
+// РНОКПП: subject.serialNumber "TINUA-XXXXXXXXXX"; розширення DRFO у jkurwa
+// для реальних КЕП буває обрізане до однієї цифри, тож беремо його лише повним.
+function rnokpp(subject, extension) {
+	const tin = /^TINUA-(\d{8,10})$/.exec(subject.serialNumber || "");
+	if (tin) return tin[1];
+	const drfo = extension.ipn && extension.ipn.DRFO;
+	return /^\d{8,10}$/.test(drfo || "") ? drfo : null;
+}
+
 function signerInfo(box) {
 	const key = box.keys.find((k) => k.cert) || box.keys[0];
 	if (!key.cert) return null;
@@ -207,7 +216,7 @@ function signerInfo(box) {
 		subject_cn: subject.commonName || null,
 		organization: subject.organizationName || null,
 		serial: cert.format_pem ? undefined : undefined,
-		ipn: (extension.ipn && extension.ipn.DRFO) || null,
+		ipn: rnokpp(subject, extension),
 		edrpou: (extension.ipn && extension.ipn.EDRPOU) || null,
 		not_after: cert.valid && cert.valid.to ? new Date(cert.valid.to).toISOString() : null,
 	};
@@ -303,4 +312,4 @@ async function unwrap(signedData) {
 	return info;
 }
 
-module.exports = { sign, unwrap, SignerError, isPrivateAddress, safeLookup, boxAlgo, hashFor, kupynaKdf };
+module.exports = { sign, unwrap, SignerError, isPrivateAddress, safeLookup, boxAlgo, hashFor, kupynaKdf, signerInfo };
