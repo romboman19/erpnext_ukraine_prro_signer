@@ -11,6 +11,17 @@ const jk = require("jkurwa");
 
 const algos = gost89.compat.algos;
 
+/**
+ * Набір алгоритмів для jk.Box. З jkurwa 1.23 хеші передаються мапою за назвою
+ * алгоритму; одиночний algo.hash застарів. Купина (Dstu7564-*) не підключена:
+ * підпис і перевірка ключами ДСТУ 7564 потребують окремої реалізації хешу.
+ */
+function boxAlgo() {
+	const algo = algos();
+	algo.hashes = { Gost34311: algo.hash, Dstu4145le: algo.hash };
+	return algo;
+}
+
 const TSP_TIMEOUT_MS = Number(process.env.TSP_TIMEOUT_MS || 15000);
 const TSP_MAX_RESPONSE_BYTES = Number(process.env.TSP_MAX_RESPONSE_BYTES || 1024 * 1024);
 
@@ -115,7 +126,7 @@ function query(method, url, headers, body, cb) {
  * @param {Buffer} [certBuffer] сертифікат, якщо його немає в контейнері
  */
 function createBox(keyBuffer, password, certBuffer) {
-	const box = new jk.Box({ algo: algos(), query });
+	const box = new jk.Box({ algo: boxAlgo(), query });
 	try {
 		box.load({ keyBuffers: [keyBuffer], password: password || undefined });
 	} catch (_error) {
@@ -234,7 +245,7 @@ async function unwrap(signedData) {
 	if (!Buffer.isBuffer(signedData) || !signedData.length) {
 		throw new SignerError("Підписаний блок порожній");
 	}
-	const box = new jk.Box({ algo: algos() });
+	const box = new jk.Box({ algo: boxAlgo() });
 	const info = await box.unwrap(signedData);
 	const pipeInfo = info && info.pipe && info.pipe[0];
 	if (!info || (pipeInfo && pipeInfo.error)) {
